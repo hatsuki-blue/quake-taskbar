@@ -26,11 +26,13 @@ internal static class DrillScenario
         (14, true, 50, 55, 6.9, 30, 96, 20),
     ];
 
-    public static IReadOnlyList<(TimeSpan After, Func<FeedMessage> Create)> Create(Municipality home)
+    /// <param name="includesForecast">予報の段階から始めるか。警報だけを見せる設定では、すぐに警報から始める。</param>
+    public static IReadOnlyList<(TimeSpan After, Func<FeedMessage> Create)> Create(Municipality home, bool includesForecast)
     {
         var jst = TimeSpan.FromHours(9);
         var eventId = $"DRILL-{Guid.NewGuid():N}";
-        var start = DateTimeOffset.UtcNow.ToOffset(jst);
+        var skipped = includesForecast ? 0 : EewSteps.First(s => s.IsWarning).Seconds;
+        var start = DateTimeOffset.UtcNow.ToOffset(jst).AddSeconds(-skipped);
         var origin = start.AddSeconds(-6);
 
         // 震源と現在地の位置関係が地図で分かるよう、少し離れた場所を震源にする
@@ -48,6 +50,7 @@ internal static class DrillScenario
         for (var i = 0; i < EewSteps.Length; i++)
         {
             var (step, serial) = (EewSteps[i], i + 1);
+            if (step.Seconds < skipped) continue;
             steps.Add((TimeSpan.FromSeconds(step.Seconds), () =>
             {
                 var now = DateTimeOffset.UtcNow.ToOffset(jst);
@@ -74,6 +77,6 @@ internal static class DrillScenario
             steps.Add((TimeSpan.FromSeconds(42), () => new TsunamiReport($"{eventId}-tsunami", start, DateTimeOffset.UtcNow.ToOffset(jst),
                 [new TsunamiArea(coast, TsunamiGrade.Warning, "3m", start.AddMinutes(20), "")])));
         }
-        return steps;
+        return [.. steps.Select(s => (s.Item1 - TimeSpan.FromSeconds(skipped), s.Item2))];
     }
 }

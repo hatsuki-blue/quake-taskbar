@@ -14,13 +14,32 @@ internal static class EewText
 
     public static Color HeaderColor(EewStatus eew) => eew.Report.IsWarning ? Palette.Eew : Forecast;
 
-    /// <summary>帯の「到達」の欄。現在地の区域に予想が出ていなければ null。</summary>
+    /// <summary>予想震度の代わりに出す、警報のバッジ。</summary>
+    public static readonly StripBadge WarningBadge = new("警報", Palette.Eew, Color.White);
+
+    /// <summary>震源の説明。規模は警報の内容に含まれないので、予報の内容を見せるときだけ添える。</summary>
+    public static string Source(EewStatus eew) =>
+        !eew.IsDetailed && !eew.Report.IsAssumed && eew.Report.Hypocenter.Name.Length > 0 ? eew.Report.Hypocenter.Name
+        : eew.Report.SourceText + (eew.Report.IsUnreliable ? "（精度は低い）" : "");
+
+    /// <summary>どこへの、だれの発表か。区域への発表を、現在地そのものへの予想と受け取られないようにする。</summary>
+    public static string Caption(EewStatus eew, EewArea local) =>
+        $"{(eew.IsDrill ? "訓練の内容" : eew.IsDetailed ? "気象庁の予報" : "気象庁の警報")}（{local.Name}）";
+
+    public static string Headline(EewStatus eew, EewArea local) => eew.IsDetailed ? $"予想震度 {local.ScaleText}" : "強い揺れが予想されています";
+
+    /// <summary>
+    /// 帯の「到達」の欄。現在地の区域に予想が出ていなければ null。
+    /// 気象庁が発表する時刻は、区域の中で最も早い地点のものなので、現在地に届く時刻と受け取られない言い方にする。
+    /// </summary>
     public static (string Caption, string Value)? Side(EewStatus eew, ArrivalForecast arrival) => arrival.Kind switch
     {
-        ArrivalKind.Expected => ("揺れの到達", $"あと{arrival.Seconds}秒"),
-        ArrivalKind.Arrived => ("揺れの到達", "到達"),
-        ArrivalKind.Unstated => eew.IsLocalStrong ? ("強い揺れに", "警戒") : ("到達予想時刻", "不明"),
-        _ => null,
+        ArrivalKind.None => null,
+        _ when !eew.IsDetailed => ("強い揺れに", "警戒"),
+        ArrivalKind.Expected => ("最も早い所で", $"あと{arrival.Seconds}秒"),
+        ArrivalKind.Arrived => ("最も早い所に", "到達"),
+        ArrivalKind.Soon => ("揺れの到達", "まもなく"),
+        _ => eew.IsLocalStrong ? ("強い揺れに", "警戒") : ("到達予想時刻", "不明"),
     };
 
     /// <summary>登録地点の区域に予想が出ているときの、とるべき行動。</summary>
@@ -37,9 +56,11 @@ internal static class EewText
 
     public static string Sentence(EewStatus eew, ArrivalForecast arrival) => arrival.Kind switch
     {
-        ArrivalKind.Expected => $"揺れの到達まで 約{arrival.Seconds}秒",
+        ArrivalKind.None => "",
+        _ when !eew.IsDetailed => "強い揺れに警戒してください",
+        ArrivalKind.Expected => $"最も早い所で 約{arrival.Seconds}秒後に到達",
         ArrivalKind.Arrived => "到達予想時刻を過ぎました",
-        ArrivalKind.Unstated => eew.IsLocalStrong ? "強い揺れに警戒してください" : "到達予想時刻は不明です",
-        _ => "",
+        ArrivalKind.Soon => "まもなく揺れが到達します",
+        _ => eew.IsLocalStrong ? "強い揺れに警戒してください" : "到達予想時刻は不明です",
     };
 }

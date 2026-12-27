@@ -25,6 +25,8 @@ internal sealed class MapView(AreaCatalog catalog, bool compact = false) : IDisp
 
     private static readonly Color Sea = Color.FromArgb(0x12, 0x1C, 0x2A), Land = Color.FromArgb(0x3C, 0x42, 0x4B),
         Border = Color.FromArgb(0x5A, 0x61, 0x6C);
+    /// <summary>震度を示さずに、警報の区域だけを塗る色。</summary>
+    private static readonly Color WarnedArea = Palette.Warning;
 
     public const double MinZoom = 0.4, MaxZoom = 8;
 
@@ -88,7 +90,7 @@ internal sealed class MapView(AreaCatalog catalog, bool compact = false) : IDisp
         using var border = new Pen(compact ? Color.FromArgb(110, Border) : Border, Math.Max(1, 0.8f * scale));
         foreach (var area in catalog.Areas)
         {
-            using var fill = new SolidBrush(scene.Areas.TryGetValue(area, out var intensity) ? Palette.ForScale(intensity).Back : Land);
+            using var fill = new SolidBrush(!scene.Areas.TryGetValue(area, out var intensity) ? Land : intensity == Intensity.Unknown ? WarnedArea : Palette.ForScale(intensity).Back);
             foreach (var ring in area.Rings)
             {
                 if (!Overlaps(ring)) continue;
@@ -227,6 +229,7 @@ internal sealed class MapView(AreaCatalog catalog, bool compact = false) : IDisp
             ? [.. tsunami.InEffect.Select(a => a.Grade).Distinct().Select(grade => ("━ " + NoticeText.Name(grade), NoticeText.MapColor(grade).Back))]
             : [(showsEpicenter ? "× 震源" : scene.Epicenter is not null ? "震源は地図の範囲外" : "震源は調査中", Color.White)];
         if (items.Count == 0) return;
+        if (scene.Areas.Values.Contains(Intensity.Unknown)) items.Add(("■ 強い揺れに警戒する地域", WarnedArea));
 
         using var font = Palette.Font(11.5f * scale);
         var widths = items.Select(i => g.MeasureString(i.Text, font).Width + 4 * scale).ToArray();

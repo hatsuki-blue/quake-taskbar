@@ -27,6 +27,8 @@ public sealed class QuakeMonitor(AreaCatalog catalog, TimeProvider time)
     public int NotifyScale { get; set; } = 30;
     /// <summary>登録地点が対象外でも、緊急地震速報の警報なら通知する。</summary>
     public bool NotifyAllEew { get; set; }
+    /// <summary>緊急地震速報の予報も扱う。false なら、警報とその区域だけを見せる。</summary>
+    public bool ShowForecast { get; set; } = true;
     /// <summary>登録地点に揺れの予想が出ていない、緊急地震速報の予報も通知する。</summary>
     public bool NotifyForecast { get; set; }
 
@@ -40,6 +42,8 @@ public sealed class QuakeMonitor(AreaCatalog catalog, TimeProvider time)
         /// <summary>配信元ごとの、受け取り済みの最新の報番号。</summary>
         public Dictionary<FeedSource, int> Serials { get; } = [];
         public bool WasAlerted { get; set; }
+        /// <summary>警報が出たか。取り消されたあとも true のまま。</summary>
+        public bool WasWarning { get; set; } = status.Report is { IsWarning: true, IsCancelled: false };
         /// <summary>同じ地震とみられる、実際の震度の発表が届いたか。</summary>
         public bool IsFollowedByReport { get; set; }
     }
@@ -59,8 +63,11 @@ public sealed class QuakeMonitor(AreaCatalog catalog, TimeProvider time)
     /// <summary>この速報を通知したか。通知の条件に当てはまらず、帯にだけ出しているものは false。</summary>
     public bool WasEewAlerted(string eventId) => _eews.TryGetValue(eventId, out var e) && e.WasAlerted;
 
+    /// <summary>見せる速報か。知らせていない予報は、取り消されても知らせない。</summary>
+    private bool IsActive(EewEvent e) => (ShowForecast || e.WasWarning) && IsCurrent(e);
+
     /// <summary>最終報から一定時間が過ぎるか、揺れの到達後に実際の震度が発表されたら、表示を終える。</summary>
-    private bool IsActive(EewEvent e)
+    private bool IsCurrent(EewEvent e)
     {
         var status = e.Status;
         var age = time.GetElapsedTime(status.ReceivedTimestamp);
@@ -157,7 +164,7 @@ public sealed class QuakeMonitor(AreaCatalog catalog, TimeProvider time)
 
     private void ApplyEew(EewReport report, bool notify, bool isDrill)
     {
-        foreach (var id in _eews.Where(e => e.Key != report.EventId && !IsActive(e.Value)).Select(e => e.Key).ToList()) _eews.Remove(id);
+        foreach (var id in _eews.Where(e => e.Key != report.EventId && !IsCurrent(e.Value)).Select(e => e.Key).ToList()) _eews.Remove(id);
 
         var now = time.GetTimestamp();
         EewStatus status;
@@ -173,19 +180,20 @@ public sealed class QuakeMonitor(AreaCatalog catalog, TimeProvider time)
             var (merged, usesNew) = Merge(previous.Report, report);
             if (merged == previous.Report) return;
             // 取消報には区域が付かないので、直前の内容を引き継ぐ
-            status = new EewStatus(merged, merged.IsCancelled ? previous.Local : FindLocalArea(merged), isDrill, usesNew ? now : previous.ReceivedTimestamp);
+            status = new EewStatus(merged, merged.IsCancelled ? previous.Local : FindLocalArea(merged), isDrill, usesNew ? now : previous.ReceivedTimestamp) { IsDetailed = ShowForecast };
             isEscalated = merged.IsWarning && !previous.Report.IsWarning;
             known.Status = status;
+            known.WasWarning |= merged is { IsWarning: true, IsCancelled: false };
             known.IsFollowedByReport &= !usesNew;
         }
         else
         {
-            status = new EewStatus(report, FindLocalArea(report), isDrill, now);
+            status = new EewStatus(report, FindLocalArea(report), isDrill, now) { IsDetailed = ShowForecast };
             known = _eews[report.EventId] = new EewEvent(status) { Serials = { [report.Source] = report.Serial } };
         }
 
         // いったん通知した地震は、続報で対象から外れても表示を更新し続ける
-        if (notify && (known.WasAlerted || (!report.IsCancelled && (isDrill || ShouldAlert(status)))))
+        if (notify && IsActive(known) && (known.WasAlerted || (!report.IsCancelled && (isDrill || ShouldAlert(status)))))
         {
             var isFirst = !known.WasAlerted || isEscalated;
             known.WasAlerted = true;
@@ -245,14 +253,16 @@ public sealed class QuakeMonitor(AreaCatalog catalog, TimeProvider time)
         return eew.Hypocenter.Location is not { } a || quake.Hypocenter.Location is not { } b || Geo.DistanceKm(a, b) < SameQuakeDistanceKm;
     }
 
-    private bool ShouldAlert(EewStatus e) => e.IsLocalStrong || e.Local?.PeakScale >= NotifyScale || (e.Report.IsWarning ? NotifyAllEew : NotifyForecast);
+    /// <summary>通知するか。精度の低い予報は、帯に出すだけにする。</summary>
+    private bool ShouldAlert(EewStatus e) => !e.Report.IsUnreliable && (e.IsLocalStrong || e.Local?.PeakScale >= NotifyScale || (e.Report.IsWarning ? NotifyAllEew : NotifyForecast));
 
     private EewArea? FindLocalArea(EewReport report)
     {
         if (Home is not { } home) return null;
-        return report.Areas.FirstOrDefault(a => AreaCatalog.SameArea(a.Name, home.Area))
+        var areas = ShowForecast ? report.Areas : [.. report.Areas.Where(a => a.IsWarned)];
+        return areas.FirstOrDefault(a => AreaCatalog.SameArea(a.Name, home.Area))
             // 区域名の改定などで名前が一致しない区域は、都道府県が同じなら対象とみなす (見逃しを避ける)
-            ?? report.Areas.FirstOrDefault(a => !catalog.IsKnownArea(a.Name) &&
+            ?? areas.FirstOrDefault(a => !catalog.IsKnownArea(a.Name) &&
                 (a.Name.StartsWith(home.Pref) || (a.Pref.Length > 0 && (home.Pref.StartsWith(a.Pref) || a.Pref.StartsWith(home.Pref)))));
     }
 

@@ -36,7 +36,8 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _specialPopup = new() { Text = "南海トラフ臨時情報などのポップアップを出す", AutoSize = true };
     private readonly CheckBox _felt = new() { Text = "利用者からの揺れの報告をタスクバーに出す", AutoSize = true };
     private readonly CheckBox _allEew = new() { Text = "現在地が対象外の警報や津波の発表も通知する", AutoSize = true };
-    private readonly CheckBox _forecast = new() { Text = "弱い揺れの緊急地震速報（予報）も通知する", AutoSize = true };
+    private readonly CheckBox _details = new() { Text = "緊急地震速報の予想震度と秒数も表示する（予報）", AutoSize = true };
+    private readonly CheckBox _forecast = new() { Text = "弱い揺れの緊急地震速報（予報）も通知する", AutoSize = true, Margin = new Padding(22, 3, 3, 3) };
     private readonly CheckBox _sound = new() { Text = "通知音を鳴らす", AutoSize = true };
     private readonly ComboBox _size = CreateCombo(260);
     private readonly ComboBox _position = CreateCombo(210);
@@ -103,11 +104,12 @@ internal sealed class SettingsForm : Form
             _tsunamiPopup,
             _specialPopup,
             _allEew,
+            _details,
             _forecast,
             _felt,
             _sound,
-            CreateNote("震度4以上の予想と、近くの海岸への津波警報・注意報は、震度の設定に関係なく通知します。\n" +
-                       "通知しない情報も、タスクバーには表示します。ポップアップを切っても、通知音は鳴ります。\n" +
+            CreateNote("現在地への緊急地震速報（警報）と、近くの海岸への津波警報・注意報は、震度の設定に関係なく通知します。\n" +
+                       "通知しない地震や警報も、タスクバーには表示します。ポップアップを切っても、通知音は鳴ります。\n" +
                        "音を止めるには「通知音を鳴らす」を外してください。音量ミキサーで消しても、次に鳴らすときに元に戻します。"),
             axis);
         layout.Controls.Add(notifications, 1, 0);
@@ -121,6 +123,8 @@ internal sealed class SettingsForm : Form
         _pref.SelectedIndexChanged += (_, _) => FillCities();
         _city.SelectedIndexChanged += (_, _) => OnCityChanged();
         _coordinate.TextChanged += (_, _) => OnCoordinateChanged();
+        // 設定を読み込んだときは尋ねないよう、利用者が操作したときだけ起きる Click を使う
+        _details.Click += (_, _) => OnDetailsClicked();
         _locate.Click += async (_, _) => await LocateAsync();
 
         SetLocation(catalog.Find(settings.Pref, settings.Municipality), settings.Point);
@@ -128,7 +132,8 @@ internal sealed class SettingsForm : Form
         if (settings.StripPosition == StripPosition.Custom) SelectDraggedPosition();
         else SelectValue(_position, settings.StripPosition);
         _allEew.Checked = settings.NotifyAllEew;
-        _forecast.Checked = settings.NotifyForecast;
+        _details.Checked = _forecast.Enabled = settings.ShowEewDetails;
+        _forecast.Checked = settings.ShowEewDetails && settings.NotifyForecast;
         _quakePopup.Checked = settings.ShowQuakePopup;
         _eewPopup.Checked = settings.ShowEewPopup;
         _tsunamiPopup.Checked = settings.ShowTsunamiPopup;
@@ -298,6 +303,25 @@ internal sealed class SettingsForm : Form
         }
     }
 
+    /// <summary>
+    /// 予想震度と秒数は、誤差や限界を理解した人にだけ見せる (気象庁の「緊急地震速報（予報）の伝達に係るお願い」と受信端末のガイドライン)。
+    /// </summary>
+    private void OnDetailsClicked()
+    {
+        if (_details.Checked && MessageBox.Show(this,
+                "予想震度と秒数は、緊急地震速報（予報）の内容です。次の限界を理解したうえで使ってください。\n\n" +
+                "・予想震度には、±1階級程度の誤差があります。\n" +
+                "・秒数は、区域の中で最も早い所のものです。現在地に届く時刻ではありません。\n" +
+                "・震源に近い所では、速報が強い揺れに間に合わないことがあります。\n" +
+                "・落雷などによる誤報で、あとから取り消されることがあります。\n" +
+                "・深い地震や規模の大きい地震では、誤差が大きくなることがあります。\n\n" +
+                "理解したうえで、表示しますか？",
+                Program.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            _details.Checked = false;
+        _forecast.Enabled = _details.Checked;
+        if (!_details.Checked) _forecast.Checked = false;
+    }
+
     private void Accept()
     {
         if (_coordinate.Text.Trim().Length > 0 && _point is null)
@@ -322,6 +346,7 @@ internal sealed class SettingsForm : Form
             NotifyScale = SelectedValue<int>(_scale),
             NotifyAllEew = _allEew.Checked,
             NotifyForecast = _forecast.Checked,
+            ShowEewDetails = _details.Checked,
             PlaySound = _sound.Checked,
             ShowQuakePopup = _quakePopup.Checked,
             ShowEewPopup = _eewPopup.Checked,

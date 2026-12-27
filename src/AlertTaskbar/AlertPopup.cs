@@ -320,27 +320,30 @@ internal sealed class AlertPopup : Form
             return;
         }
 
-        DrawHeader(g, EewText.HeaderColor(eew), Color.White, EewText.Title(eew), report.SerialText);
+        // 報の番号は予報の通し番号なので、警報の内容だけを見せるときは出さない
+        DrawHeader(g, EewText.HeaderColor(eew), Color.White, EewText.Title(eew), eew.IsDetailed ? report.SerialText : "");
         var hypocenter = report.Hypocenter;
         var source = report.IsAssumed || hypocenter.Name.Length == 0
             ? $"震源 {report.SourceText}"
-            : $"震源 {hypocenter.Name}　{hypocenter.MagnitudeText}　{hypocenter.DepthText}{DistanceText(hypocenter)}";
+            : $"震源 {hypocenter.Name}{(eew.IsDetailed ? $"　{hypocenter.MagnitudeText}　{hypocenter.DepthText}" : "")}{DistanceText(hypocenter)}";
         var arrival = eew.ArrivalAt(_time);
 
-        Palette.DrawBadge(g, new RectangleF(20, 60, 86, 72), eew.PeakScale);
+        var badge = new RectangleF(20, 60, 86, 72);
+        if (eew.IsDetailed) Palette.DrawBadge(g, badge, eew.PeakScale);
+        else Palette.DrawBadge(g, badge, EewText.WarningBadge);
         if (eew.Local is { } local)
         {
-            DrawText(g, $"{(eew.IsDrill ? "訓練の内容" : "気象庁の発表")}（{local.Name}）", 13, FontStyle.Regular, Palette.SubText, 122, 56, 306, 20);
-            DrawText(g, $"予想震度 {local.ScaleText}", 20, FontStyle.Bold, Palette.Text, 122, 76, 306, 30);
+            DrawText(g, EewText.Caption(eew, local), 13, FontStyle.Regular, Palette.SubText, 122, 56, 306, 20);
+            DrawText(g, EewText.Headline(eew, local), 20, FontStyle.Bold, Palette.Text, 122, 76, 306, 30);
             DrawText(g, EewText.Sentence(eew, arrival), 18, FontStyle.Bold, Palette.Warning, 122, 106, 306, 28);
             DrawText(g, EewText.Advice(eew), 14, FontStyle.Bold, Palette.Text, 20, 144, 400, 24);
         }
         else
         {
-            var prefs = report.Areas.OrderByDescending(a => a.PeakScale).Select(a => _monitor.Catalog.FindArea(a.Name)?.Pref ?? a.Pref).Where(p => p.Length > 0).Distinct().ToList();
-            var where = prefs.Count == 0 ? "" : $"（{string.Join("・", prefs.Take(3))}{(prefs.Count > 3 ? "など" : "")}）";
-            DrawText(g, "予想される最大震度", 13, FontStyle.Regular, Palette.SubText, 122, 56, 306, 20);
-            DrawText(g, $"震度{Intensity.Label(eew.MaxScale)}{where}", 18, FontStyle.Bold, Palette.Text, 122, 76, 306, 30);
+            var prefs = report.Areas.Where(a => eew.IsDetailed || a.IsWarned).OrderByDescending(a => a.PeakScale).Select(a => _monitor.Catalog.FindArea(a.Name)?.Pref ?? a.Pref).Where(p => p.Length > 0).Distinct().ToList();
+            var where = $"{string.Join("・", prefs.Take(3))}{(prefs.Count > 3 ? "など" : "")}";
+            DrawText(g, eew.IsDetailed ? "予想される最大震度" : "強い揺れが予想される地域", 13, FontStyle.Regular, Palette.SubText, 122, 56, 306, 20);
+            DrawText(g, eew.IsDetailed ? $"震度{Intensity.Label(eew.MaxScale)}{(where.Length > 0 ? $"（{where}）" : "")}" : where, 18, FontStyle.Bold, Palette.Text, 122, 76, 306, 30);
             DrawText(g, EewText.Sentence(eew, arrival), 16, FontStyle.Bold, Palette.Warning, 122, 106, 306, 28);
             DrawText(g, EewText.NoLocalForecast(report), 14, FontStyle.Regular, Palette.Text, 20, 144, 400, 24);
         }

@@ -35,6 +35,8 @@ public static class WolfxParser
             IsWarning = MessageParser.Flag(root, "isWarn"),
             IsFinal = MessageParser.Flag(root, "isFinal"),
             IsAssumed = isAssumed,
+            // 仮定震源要素 (PLUM 法) も同じ文章で表されるので、除いて見分ける
+            IsFromSingleStation = !MessageParser.Flag(root, "isAssumption") && MessageParser.Text(MessageParser.Child(root, "Accuracy"), "Epicenter").Contains("1 点"),
             ForecastMaxScale = Intensity.Parse(MessageParser.Text(root, "MaxIntensity")),
         };
     }
@@ -164,7 +166,8 @@ public static class WolfxParser
         var time = ParseTime(MessageParser.Text(area, "Time"), issuedAt);
         // PLUM 法の区域の Time は、到達予想ではなく最初に予想された時刻なので使わない
         var arrival = note.Contains("既に到達") ? EewArrival.Arrived
-            : note.Contains("予測なし") || note.Contains("PLUM") || time is null ? EewArrival.NoEstimate
+            : note.Contains("予測なし") || note.Contains("PLUM") ? EewArrival.NoEstimate
+            : time is null ? EewArrival.Unstated
             : EewArrival.Expected;
         return new EewArea("", MessageParser.Text(area, "Chiiki"), from, to, arrival, arrival == EewArrival.Expected ? time : null)
             { IsWarned = MessageParser.Text(area, "Type") == "警報" };

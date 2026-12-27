@@ -213,6 +213,70 @@ public class TwoSourceTests
     }
 
     [Fact]
+    public void ShowsOnlyWarningsUnlessForecastIsEnabled()
+    {
+        _monitor.ShowForecast = false;
+        (_monitor.NotifyForecast, _monitor.NotifyAllEew) = (true, true);
+        Wolfx(1, 0, areas: Area("千葉県北西部", 50));
+        Assert.Null(_monitor.ActiveEew);
+        Assert.Empty(_alerts);
+
+        Wolfx(2, 1, warning: true, areas: Area("千葉県北西部", 50));
+        var status = _monitor.ActiveEew!;
+        Assert.Equal((false, true), (status.IsDetailed, Assert.Single(_alerts).IsFirst));
+        // 予想震度は見せない。強さが変わっても、改めて知らせない
+        Assert.Equal([Intensity.Unknown], status.AreaIntensities(Samples.Catalog).Values);
+        Wolfx(3, 2, warning: true, areas: Area("千葉県北西部", 60));
+        Assert.Equal(status.AlertLevel, _monitor.ActiveEew!.AlertLevel);
+
+        Wolfx(4, 3, cancelled: true);
+        Assert.True(_monitor.ActiveEew!.Report.IsCancelled); // 知らせた警報の取り消しは知らせる
+    }
+
+    [Fact]
+    public void CancellationOfAForecastThatWasNotShownIsNotShown()
+    {
+        _monitor.ShowForecast = false;
+        Wolfx(1, 0, areas: Area("千葉県北西部", 40));
+        Wolfx(2, 1, cancelled: true);
+        Assert.Null(_monitor.ActiveEew);
+        Assert.Empty(_alerts);
+    }
+
+    [Fact]
+    public void WarningForOtherAreasDoesNotTreatForecastAtHomeAsWarned()
+    {
+        // 警報の報にも、警報の対象ではない区域の予報が含まれる
+        var report = Report(FeedSource.Wolfx, 1, 0, warning: true, areas: [Area("茨城県南部", 50), Area("千葉県北西部", 30)]);
+        report = report with { Areas = [report.Areas[0], report.Areas[1] with { IsWarned = false }] };
+        _monitor.ShowForecast = false;
+        _monitor.HandleLive(report);
+        Assert.Null(_monitor.ActiveEew!.Local);
+        Assert.Equal("茨城県南部", Assert.Single(_monitor.ActiveEew.AreaIntensities(Samples.Catalog).Keys).Name);
+    }
+
+    [Theory]
+    [InlineData(true, 30, false, false)]  // 1つの観測点だけの予報
+    [InlineData(false, 200, false, false)] // 深い地震の予報
+    [InlineData(false, 30, false, true)]
+    [InlineData(true, 200, true, true)]   // 警報なら知らせる
+    public void DoesNotAlertForUnreliableForecasts(bool isSingleStation, int depth, bool isWarning, bool alerts)
+    {
+        var report = Report(FeedSource.Wolfx, 1, 0, warning: isWarning, areas: Area("千葉県北西部", 40));
+        _monitor.HandleLive(report with { IsFromSingleStation = isSingleStation, Hypocenter = report.Hypocenter with { DepthKm = depth } });
+        Assert.NotNull(_monitor.ActiveEew); // 帯には出す
+        Assert.Equal(alerts, _alerts.Count == 1);
+    }
+
+    [Theory]
+    [InlineData("level_method", true)]
+    [InlineData("plum_forecast", false)]
+    [InlineData("forecast_first", false)]
+    [InlineData("warning", false)]
+    public void RecognizesForecastsFromASingleStation(string sample, bool expected) =>
+        Assert.Equal(expected, Samples.Wolfx(sample).IsFromSingleStation);
+
+    [Fact]
     public void ShowsNoArrivalUnlessItIsAnnouncedForTheHomeArea()
     {
         // 震源が近くても、現在地の区域に発表がなければ、時間も「すぐ来る」とも言わない
@@ -229,7 +293,7 @@ public class TwoSourceTests
         var arrival = _monitor.ActiveEew!.ArrivalAt(_time);
         Assert.Equal((ArrivalKind.Expected, 15), (arrival.Kind, arrival.Seconds));
         Wolfx(2, 1, areas: Area("千葉県北西部", 40, null));
-        Assert.Equal(ArrivalKind.Unstated, _monitor.ActiveEew!.ArrivalAt(_time).Kind);
+        Assert.Equal(ArrivalKind.Soon, _monitor.ActiveEew!.ArrivalAt(_time).Kind);
     }
 
     [Theory]

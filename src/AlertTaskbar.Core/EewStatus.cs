@@ -6,6 +6,8 @@ public enum ArrivalKind
     Expected,
     /// <summary>気象庁が発表した到達予想時刻を過ぎたか、すでに到達したと発表されている。</summary>
     Arrived,
+    /// <summary>周囲の揺れから震度を予想していて (PLUM 法)、到達時刻は予想できない。気象庁は「まもなく到達」等と伝えるよう勧めている。</summary>
+    Soon,
     /// <summary>現在地の区域に震度の予想は出ているが、到達予想時刻は分からない。</summary>
     Unstated,
     /// <summary>現在地の区域に予想が出ていない。</summary>
@@ -26,6 +28,12 @@ public readonly record struct ArrivalForecast(ArrivalKind Kind, TimeSpan Remaini
 /// <param name="ReceivedTimestamp"><see cref="FeedMessage.ReceivedAt"/> と同じ時点の <see cref="TimeProvider.GetTimestamp"/>。</param>
 public sealed record EewStatus(EewReport Report, EewArea? Local, bool IsDrill, long ReceivedTimestamp)
 {
+    /// <summary>
+    /// 緊急地震速報（予報）の内容である、予想震度と到達までの時間を見せるか。false なら、警報の内容 (強い揺れが予想される区域) だけにする。
+    /// 気象庁のガイドラインは、予報の誤差や限界を理解している人以外には、具体的な震度と時間を知らせないよう勧めている。
+    /// </summary>
+    public bool IsDetailed { get; init; } = true;
+
     public int MaxScale => Report.MaxScale;
     /// <summary>強さの比較や色分けに使う値。登録地点の予想があればそれを優先する。</summary>
     public int PeakScale => Local?.PeakScale ?? MaxScale;
@@ -41,7 +49,7 @@ public sealed record EewStatus(EewReport Report, EewArea? Local, bool IsDrill, l
     /// <summary>
     /// 続報で改めて知らせるかを決めるための強さ。登録地点の強い揺れの予想を、ほかの地域のどんな予想よりも上にする。
     /// </summary>
-    public int AlertLevel => PeakScale + (IsLocalStrong ? 100 : 0);
+    public int AlertLevel => (IsDetailed ? PeakScale : 0) + (IsLocalStrong ? 100 : 0);
 
     /// <summary>
     /// 登録地点への強い揺れがこれから届くか、届いて間もないか。これに当てはまる間だけ、発表中の津波警報より優先して見せる。
@@ -67,13 +75,24 @@ public sealed record EewStatus(EewReport Report, EewArea? Local, bool IsDrill, l
         if (Local is not { } local) return new ArrivalForecast(ArrivalKind.None);
         if (TimeToArrival(time) is { } left)
             return left > TimeSpan.Zero ? new ArrivalForecast(ArrivalKind.Expected, left) : new ArrivalForecast(ArrivalKind.Arrived);
-        return new ArrivalForecast(local.Arrival == EewArrival.Arrived ? ArrivalKind.Arrived : ArrivalKind.Unstated);
+        return new ArrivalForecast(local.Arrival switch
+        {
+            EewArrival.Arrived => ArrivalKind.Arrived,
+            EewArrival.NoEstimate => ArrivalKind.Soon,
+            _ => ArrivalKind.Unstated,
+        });
     }
 
-    /// <summary>地図の塗り分け用に、区域ごとの予想震度をまとめたもの。</summary>
+    /// <summary>地図の塗り分け用に、区域ごとの予想震度をまとめたもの。警報の内容だけを見せるときは、警報の区域を <see cref="Intensity.Unknown"/> とする。</summary>
     public IReadOnlyDictionary<AreaShape, int> AreaIntensities(AreaCatalog catalog)
     {
         var result = new Dictionary<AreaShape, int>();
+        if (!IsDetailed)
+        {
+            foreach (var a in Report.Areas)
+                if (a.IsWarned && catalog.FindArea(a.Name) is { } warned) result[warned] = Intensity.Unknown;
+            return result;
+        }
         foreach (var a in Report.Areas)
             if (a.PeakScale > 0 && catalog.FindArea(a.Name) is { } shape) result[shape] = Math.Max(result.GetValueOrDefault(shape), a.PeakScale);
         return result;

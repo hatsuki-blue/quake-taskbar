@@ -51,7 +51,7 @@ internal sealed class TrayApp : ApplicationContext
     private DateTime? _axisReceivedAt;
     private AxisForm? _axisForm;
     private SettingsForm? _settingsForm;
-    private (string Text, int Scale, TsunamiGrade Tsunami, bool Offline)? _iconState;
+    private (string Text, int Scale, TsunamiGrade Tsunami, bool Offline, bool IsWarningOnly)? _iconState;
     private bool _isRefreshQueued;
     /// <summary>緊急地震速報ごとの、最後に音を鳴らしたときの強さ。</summary>
     private readonly Dictionary<string, int> _sounded = [];
@@ -129,7 +129,7 @@ internal sealed class TrayApp : ApplicationContext
         var now = _time.GetUtcNow();
         var area = new EewArea(home.Pref, home.Area, 45, 50, EewArrival.Expected, now.AddSeconds(20)) { IsWarned = true };
         var eew = new EewStatus(new EewReport("", now, "", 1, now, false, false, now.AddSeconds(-10), new Hypocenter(" ", home.Lat, home.Lon, 10, 5), [area]),
-            area, IsDrill: true, _time.GetTimestamp());
+            area, IsDrill: true, _time.GetTimestamp()) { IsDetailed = _settings.ShowEewDetails };
         var coast = _notices.Coasts.SeasideOf(home).FirstOrDefault() ?? _notices.Coasts.Coasts.First().Name;
         var warned = new TsunamiArea(coast, TsunamiGrade.Warning, "3m", now.AddMinutes(20), "");
         var tsunami = new TsunamiStatus(new TsunamiReport("", now, now, [warned]), warned, IsDrill: true);
@@ -158,6 +158,7 @@ internal sealed class TrayApp : ApplicationContext
         _monitor.NotifyScale = _settings.NotifyScale;
         _monitor.NotifyAllEew = _settings.NotifyAllEew;
         _monitor.NotifyForecast = _settings.NotifyForecast;
+        _monitor.ShowForecast = _settings.ShowEewDetails;
         _notices.NotifyAll = _settings.NotifyAllEew;
         _notices.Home = _monitor.Home;
         _strip.Configure(_settings.Placement, _settings.StripSize, _settings.StripMapZoom, _settings.StripHost);
@@ -491,26 +492,31 @@ internal sealed class TrayApp : ApplicationContext
         var drill = eew.IsDrill ? "【訓練】" : "";
         var report = eew.Report;
         if (report.IsCancelled)
-            return new StripContent(Intensity.Unknown, $"{drill}緊急地震速報は取り消されました", report.SourceText, Map: HomeMap);
+            return new StripContent(Intensity.Unknown, $"{drill}緊急地震速報は取り消されました", EewText.Source(eew), Map: HomeMap);
 
         var arrival = eew.ArrivalAt(_time);
         var side = EewText.Side(eew, arrival);
-        var line2 = report.SourceText;
-        // 幅が狭い表示には到達時間の欄がないので、2行目に入れる
-        if (!_strip.HasMap && side is { } s) line2 = $"{(arrival.Kind == ArrivalKind.Unstated ? s.Caption : "")}{s.Value} {line2}";
+        var line2 = EewText.Source(eew);
         var map = new MapScene(eew.AreaIntensities(_monitor.Catalog), report.Hypocenter.Location, _monitor.Home, IsEew: true);
 
         if (eew.Local is { } local)
+        {
+            // 幅が狭い表示には到達時間の欄がないので、2行目に入れる
+            line2 = !_strip.HasMap && side is { } s ? $"{s.Caption}{s.Value} {local.Name}"
+                : $"{local.Name} {(report.Hypocenter.Name.Length > 0 ? "震源 " : "")}{line2}";
             return new StripContent(local.PeakScale,
-                $"{drill}{(report.IsWarning ? "緊急地震速報" : "緊急地震速報（予報）")} 震度{local.ScaleText}", line2,
-                EewText.HeaderColor(eew), Side: side, Map: map);
+                eew.IsDetailed ? $"{drill}{(report.IsWarning ? "緊急地震速報" : "緊急地震速報（予報）")} 震度{local.ScaleText}" : EewText.Title(eew),
+                line2, EewText.HeaderColor(eew), Side: side, Map: map,
+                Badge: eew.IsDetailed ? null : EewText.WarningBadge with { Back = Color.White, Fore = Palette.Eew });
+        }
 
         // 現在地の区域に予想が出ていなければ、距離を出す
         side ??= report.Hypocenter.Location is { } source && _monitor.Home is { } home
             ? ("震源まで", $"{Geo.DistanceKm(source, home.Location):#,0}km")
             : report.IsWarning ? ("現在地は", "対象外") : ("震源は", "推定中");
         return report.IsWarning
-            ? new StripContent(eew.MaxScale, EewText.Title(eew), $"{line2} {(_strip.HasMap ? "現在地は" : "")}対象外", IsWarning: true, Side: side, Map: map)
+            ? new StripContent(eew.MaxScale, EewText.Title(eew), $"{line2} {(_strip.HasMap ? "現在地は" : "")}対象外", IsWarning: true, Side: side, Map: map,
+                Badge: eew.IsDetailed ? null : EewText.WarningBadge)
             : new StripContent(eew.MaxScale, $"{EewText.Title(eew)}{report.SerialText}", $"{line2} 最大{Intensity.Label(eew.MaxScale)}", Side: side, Map: map);
     }
 
@@ -519,11 +525,13 @@ internal sealed class TrayApp : ApplicationContext
         var scale = Intensity.Unknown;
         string status;
         var grade = TsunamiGrade.None;
+        var isWarningOnly = false;
         var offline = IsEewOffline;
         if (ShownEew is { Report.IsCancelled: false } eew)
         {
+            isWarningOnly = !eew.IsDetailed;
             scale = eew.PeakScale;
-            status = $"{EewText.Title(eew)} {eew.Report.SourceText}";
+            status = $"{EewText.Title(eew)} {EewText.Source(eew)}";
             // 片方の配信元が切れていても、警報の表示を優先する
             offline = false;
         }
@@ -547,9 +555,9 @@ internal sealed class TrayApp : ApplicationContext
             status = Program.AppName;
         }
 
-        if (!offline && IsOffline(FeedSource.Wolfx) && (IsOffline(FeedSource.Axis) || Client<AxisClient>() is null)) status = "緊急地震速報の予報を受信できていません（警報は受信中）\n" + status;
+        if (_settings.ShowEewDetails && !offline && IsOffline(FeedSource.Wolfx) && (IsOffline(FeedSource.Axis) || Client<AxisClient>() is null)) status = "緊急地震速報の予報を受信できていません（警報は受信中）\n" + status;
         else if (!offline && (IsOffline(FeedSource.P2pQuake) || IsOffline(FeedSource.Wolfx))) status = "予備の経路で受信しています\n" + status;
-        var state = (status.Length > 127 ? status[..127] : status, scale, grade, offline);
+        var state = (status.Length > 127 ? status[..127] : status, scale, grade, offline, isWarningOnly);
         if (state == _iconState) return;
         _iconState = state;
 
@@ -560,7 +568,8 @@ internal sealed class TrayApp : ApplicationContext
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             var bounds = new RectangleF(0, 0, size.Width - 0.5f, size.Height - 0.5f);
-            if (Intensity.IsKnown(scale) && !offline) Palette.DrawBadge(g, bounds, scale);
+            if (isWarningOnly) Palette.DrawBadge(g, bounds, EewText.WarningBadge with { Text = "警" });
+            else if (Intensity.IsKnown(scale) && !offline) Palette.DrawBadge(g, bounds, scale);
             else if (grade > TsunamiGrade.None) Palette.DrawBadge(g, bounds, NoticeText.Badge(grade) with { Text = "津" });
             else DrawIdleIcon(g, bounds, offline);
         }
@@ -750,7 +759,7 @@ internal sealed class TrayApp : ApplicationContext
             return;
         }
 
-        _drillSteps = new(DrillScenario.Create(home));
+        _drillSteps = new(DrillScenario.Create(home, _settings.ShowEewDetails));
         (_drillStartedAt, _drillLength) = (_time.GetTimestamp(), DrillScenario.ClearAfter(home));
         _drill.Start();
     }

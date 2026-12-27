@@ -49,7 +49,7 @@ public enum EewArrival
     Arrived,
     /// <summary>到達時刻の予想なし (近くで観測された揺れから震度を予想する PLUM 法)。</summary>
     NoEstimate,
-    /// <summary>配信元が到達時刻を伝えていない (AXIS)。気象庁の予想がないという意味ではない。</summary>
+    /// <summary>配信元が到達時刻を伝えていない (AXIS など)。気象庁の予想がないという意味ではない。</summary>
     Unstated,
 }
 
@@ -76,6 +76,13 @@ public sealed record EewReport(
     public bool IsFinal { get; init; }
     /// <summary>震源が決まっておらず、位置や規模が仮の値になっている。</summary>
     public bool IsAssumed { get; init; }
+    /// <summary>1つの観測点だけによる速報か。配信元が伝えていなければ false。</summary>
+    public bool IsFromSingleStation { get; init; }
+    /// <summary>
+    /// 精度の低い予報か。1つの観測点だけによるものは落雷などによる誤報のことがあり、深い地震は震度の予想が難しい。
+    /// 気象庁のガイドラインは、人への通知に使わないよう勧めている。警報は、2つ以上の観測点で観測されたときに発表される。
+    /// </summary>
+    public bool IsUnreliable => !IsWarning && (IsFromSingleStation || Hypocenter.DepthKm > 150);
     /// <summary>全国の予想最大震度。区域ごとの予想がない小さな地震でも分かる。</summary>
     public int ForecastMaxScale { get; init; } = Intensity.Unknown;
 
@@ -215,7 +222,7 @@ public static class MessageParser
         {
             "11" => EewArrival.Arrived,
             "19" => EewArrival.NoEstimate,
-            _ => time is null ? EewArrival.NoEstimate : EewArrival.Expected,
+            _ => time is null ? EewArrival.Unstated : EewArrival.Expected,
         };
         return new EewArea(Text(a, "pref"), Text(a, "name"),
             (int)(Number(a, "scaleFrom") ?? Intensity.Unknown), (int)(Number(a, "scaleTo") ?? Intensity.Unknown),

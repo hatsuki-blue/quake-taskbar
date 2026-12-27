@@ -59,6 +59,10 @@ internal sealed record AppSettings
     public int NotifyScale { get; init; } = 30;
     public bool NotifyAllEew { get; init; }
     public bool NotifyForecast { get; init; }
+    /// <summary>
+    /// 緊急地震速報（予報）の内容 (予想震度と到達までの秒数) も見せる。予想の誤差や限界の説明に同意した人だけがオンにできるよう、初期値はオフ。
+    /// </summary>
+    public bool ShowEewDetails { get; init; }
     public bool PlaySound { get; init; } = true;
     public bool ShowEewPopup { get; init; } = true;
     public bool ShowQuakePopup { get; init; } = true;
