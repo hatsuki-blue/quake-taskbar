@@ -21,6 +21,8 @@ internal sealed class MapView(AreaCatalog catalog, bool compact = false) : IDisp
 {
     /// <summary>これより遠い地震では、現在地まで入れると地図が小さくなりすぎるので省く。</summary>
     private const double MaxHomeDistanceKm = 700;
+    /// <summary>警報の区域のうち、震源か現在地に一番近い区域から、この距離だけ離れたところまでを地図に収める。</summary>
+    private const double WarnedAreaReachKm = 120;
     private const float LegendHeight = 20;
 
     private static readonly Color Sea = Color.FromArgb(0x12, 0x1C, 0x2A), Land = Color.FromArgb(0x3C, 0x42, 0x4B),
@@ -56,7 +58,9 @@ internal sealed class MapView(AreaCatalog catalog, bool compact = false) : IDisp
         if (epicenter is { } source) DrawEpicenter(g, Point(source), mark);
         if (scene.Home is { } home)
             DrawHome(g, Point(home.Location), epicenter is { } from ? Point(from) : null, compact ? mark : scale, bounds.Size, home.Name);
-        if (!compact) DrawLegend(g, bounds.Size, scale, scene, epicenter is not null);
+        if (!compact)
+            DrawLegend(g, bounds.Size, scale, scene, epicenter is not null,
+                [.. new[] { epicenter, scene.Home?.Location }.OfType<GeoPoint>().Select(Point)]);
         g.Restore(state);
     }
 
@@ -157,11 +161,8 @@ internal sealed class MapView(AreaCatalog catalog, bool compact = false) : IDisp
             if (compact && scene.Home is { } near && (isHomeTargeted || Geo.DistanceKm(source, near.Location) < MaxHomeDistanceKm))
                 return [source, near.Location];
         }
-        // 広い範囲で弱く揺れた地震では、強く揺れた区域だけに合わせて拡大する
-        var strongest = scene.Areas.Values.DefaultIfEmpty(0).Max();
-        foreach (var (area, intensity) in scene.Areas)
+        foreach (var area in AreasToShow(scene, [.. new[] { epicenter, isHomeTargeted ? scene.Home?.Location : null }.OfType<GeoPoint>()]))
         {
-            if (intensity < strongest - (compact ? 5 : 15)) continue;
             var ring = area.Rings[0];
             points.Add(new GeoPoint(ring.Min(p => p.Y), ring.Min(p => p.X)));
             points.Add(new GeoPoint(ring.Max(p => p.Y), ring.Max(p => p.X)));
@@ -171,6 +172,25 @@ internal sealed class MapView(AreaCatalog catalog, bool compact = false) : IDisp
         // 何も分からなければ日本全体を出す
         if (points.Count == 0) points.AddRange([new GeoPoint(30.5, 129), new GeoPoint(45.6, 146)]);
         return points;
+    }
+
+    /// <summary>
+    /// 地図に収める区域。広い範囲で弱く揺れた地震では、強く揺れた区域だけにする。
+    /// 震度を示さない警報の区域は、巨大地震では本州のほとんどになることもあるので、震源と現在地の周辺だけにする。
+    /// </summary>
+    /// <param name="centers">震源と、警報の対象に入っている現在地。</param>
+    private IEnumerable<AreaShape> AreasToShow(MapScene scene, IReadOnlyList<GeoPoint> centers)
+    {
+        if (scene.Areas.Count == 0) return [];
+        var strongest = scene.Areas.Values.Max();
+        if (strongest != Intensity.Unknown || centers.Count == 0)
+            return scene.Areas.Where(a => a.Value >= strongest - (compact ? 5 : 15)).Select(a => a.Key);
+
+        var areas = scene.Areas.Keys.Select(a => (Area: a, Distance: centers.Min(c => DistanceKm(a, c)))).ToList();
+        var reach = areas.Min(a => a.Distance) + WarnedAreaReachKm;
+        return areas.Where(a => a.Distance <= reach).Select(a => a.Area);
+
+        static double DistanceKm(AreaShape area, GeoPoint to) => area.Rings[0].Min(p => Geo.DistanceKm(new GeoPoint(p.Y, p.X), to));
     }
 
     private static IEnumerable<GeoPoint> CoastPoints(string name) =>
@@ -223,7 +243,8 @@ internal sealed class MapView(AreaCatalog catalog, bool compact = false) : IDisp
         g.FillPath(brush, path);
     }
 
-    private static void DrawLegend(Graphics g, Size size, float scale, MapScene scene, bool showsEpicenter)
+    /// <param name="marks">震源と現在地の印の位置。凡例で隠さないようにする。</param>
+    private static void DrawLegend(Graphics g, Size size, float scale, MapScene scene, bool showsEpicenter, IReadOnlyList<PointF> marks)
     {
         List<(string Text, Color Color)> items = scene.Tsunami is { } tsunami
             ? [.. tsunami.InEffect.Select(a => a.Grade).Distinct().Select(grade => ("━ " + NoticeText.Name(grade), NoticeText.MapColor(grade).Back))]
@@ -234,9 +255,12 @@ internal sealed class MapView(AreaCatalog catalog, bool compact = false) : IDisp
         using var font = Palette.Font(11.5f * scale);
         var widths = items.Select(i => g.MeasureString(i.Text, font).Width + 4 * scale).ToArray();
         var height = LegendHeight * scale;
-        var x = 6 * scale;
-        var y = size.Height - height - 4 * scale;
-        DrawBackdrop(g, new RectangleF(x, y, widths.Sum() + 4 * scale, height), scale);
+        var (width, margin) = (widths.Sum() + 4 * scale, 6 * scale);
+        var bottom = size.Height - height - 4 * scale;
+        RectangleF[] places = [new(margin, bottom, width, height), new(size.Width - width - margin, bottom, width, height), new(margin, 4 * scale, width, height)];
+        var box = places.FirstOrDefault(p => !marks.Any(RectangleF.Inflate(p, 9 * scale, 9 * scale).Contains), places[0]);
+        DrawBackdrop(g, box, scale);
+        var (x, y) = (box.X, box.Y);
         using var format = new StringFormat(StringFormatFlags.NoWrap) { LineAlignment = StringAlignment.Center };
         for (var i = 0; i < items.Count; i++)
         {

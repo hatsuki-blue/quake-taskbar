@@ -342,10 +342,11 @@ internal sealed class AlertPopup : Form
         {
             var prefs = report.Areas.Where(a => eew.IsDetailed || a.IsWarned).OrderByDescending(a => a.PeakScale).Select(a => _monitor.Catalog.FindArea(a.Name)?.Pref ?? a.Pref).Where(p => p.Length > 0).Distinct().ToList();
             var where = $"{string.Join("・", prefs.Take(3))}{(prefs.Count > 3 ? "など" : "")}";
+            if (where.Length == 0 && !eew.IsDetailed) where = "確認中です";
             DrawText(g, eew.IsDetailed ? "予想される最大震度" : "強い揺れが予想される地域", 13, FontStyle.Regular, Palette.SubText, 122, 56, 306, 20);
             DrawText(g, eew.IsDetailed ? $"震度{Intensity.Label(eew.MaxScale)}{(where.Length > 0 ? $"（{where}）" : "")}" : where, 18, FontStyle.Bold, Palette.Text, 122, 76, 306, 30);
             DrawText(g, EewText.Sentence(eew, arrival), 16, FontStyle.Bold, Palette.Warning, 122, 106, 306, 28);
-            DrawText(g, EewText.NoLocalForecast(report), 14, FontStyle.Regular, Palette.Text, 20, 144, 400, 24);
+            DrawText(g, EewText.NoLocalForecast(report, _monitor), 14, FontStyle.Regular, Palette.Text, 20, 144, 400, 24);
         }
         DrawText(g, source, 13.5f, FontStyle.Regular, Palette.Text, 20, 172, 408, 22);
         DrawMap(g, new MapScene(eew.AreaIntensities(_monitor.Catalog), hypocenter.Location, _monitor.Home, IsEew: true));

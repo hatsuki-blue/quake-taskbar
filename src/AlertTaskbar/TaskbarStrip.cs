@@ -6,7 +6,7 @@ using AlertTaskbar.Core;
 namespace AlertTaskbar;
 
 /// <param name="Alert">緊急地震速報の表示中は背景を塗る色。通常は null。</param>
-/// <param name="Side">地図の隣に大きく出す値と、その説明 (例: 揺れの到達 / あと12秒)。</param>
+/// <param name="Side">地図の隣に大きく出す値と、その説明 (例: 震源まで / 62km)。</param>
 internal sealed record StripContent(int BadgeScale, string Line1, string Line2, Color? Alert = null, bool IsWarning = false,
     (string Caption, string Value)? Side = null, MapScene? Map = null, StripBadge? Badge = null);
 

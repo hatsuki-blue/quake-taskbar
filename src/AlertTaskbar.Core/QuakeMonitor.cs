@@ -23,7 +23,7 @@ public sealed class QuakeMonitor(AreaCatalog catalog, TimeProvider time)
 
     public AreaCatalog Catalog => catalog;
     public Municipality? Home { get; set; }
-    /// <summary>登録地点の震度がこれ以上のとき通知する。緊急地震速報で震度4以上が予想されたときは、これより弱くても通知する。</summary>
+    /// <summary>登録地点の震度がこれ以上のとき通知する。緊急地震速報の警報の対象になったときと、震度4以上が予想されたときは、これより弱くても通知する。</summary>
     public int NotifyScale { get; set; } = 30;
     /// <summary>登録地点が対象外でも、緊急地震速報の警報なら通知する。</summary>
     public bool NotifyAllEew { get; set; }
@@ -192,14 +192,31 @@ public sealed class QuakeMonitor(AreaCatalog catalog, TimeProvider time)
             known = _eews[report.EventId] = new EewEvent(status) { Serials = { [report.Source] = report.Serial } };
         }
 
-        // いったん通知した地震は、続報で対象から外れても表示を更新し続ける
-        if (notify && IsActive(known) && (known.WasAlerted || (!report.IsCancelled && (isDrill || ShouldAlert(status)))))
-        {
-            var isFirst = !known.WasAlerted || isEscalated;
-            known.WasAlerted = true;
-            EewAlert?.Invoke(status, isFirst);
-        }
+        if (notify) Alert(known, isEscalated);
         RaiseChanged();
+    }
+
+    private void Alert(EewEvent e, bool isEscalated)
+    {
+        var status = e.Status;
+        // いったん通知した地震は、続報で対象から外れても表示を更新し続ける
+        if (!IsActive(e) || !(e.WasAlerted || (!status.Report.IsCancelled && (status.IsDrill || ShouldAlert(status))))) return;
+        var isFirst = !e.WasAlerted || isEscalated;
+        e.WasAlerted = true;
+        EewAlert?.Invoke(status, isFirst);
+    }
+
+    /// <summary>現在地や表示の設定を変えたあとに呼ぶ。出ている速報を、新しい設定で判断し直す。</summary>
+    public void ReviewEews()
+    {
+        // 通知を受けた側が訓練を終わらせると一覧が変わるので、写しを順に調べる
+        foreach (var e in _eews.Values.Where(e => !e.Status.Report.IsCancelled).ToList())
+        {
+            var status = e.Status with { Local = FindLocalArea(e.Status.Report), IsDetailed = ShowForecast };
+            if (status == e.Status) continue;
+            e.Status = status;
+            Alert(e, isEscalated: false);
+        }
     }
 
     /// <summary>

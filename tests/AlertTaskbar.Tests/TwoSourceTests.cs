@@ -234,6 +234,57 @@ public class TwoSourceTests
     }
 
     [Fact]
+    public void ChangingSettingsDuringAnEewTakesEffectImmediately()
+    {
+        _monitor.ShowForecast = false;
+        Wolfx(1, 0, areas: Area("千葉県北西部", 50));
+        Assert.Null(_monitor.ActiveEew);
+
+        _monitor.ShowForecast = true;
+        _monitor.ReviewEews();
+        Assert.True(_monitor.ActiveEew!.IsDetailed);
+        Assert.True(Assert.Single(_alerts).IsFirst);
+
+        Wolfx(2, 1, warning: true, areas: Area("千葉県北西部", 50));
+        _monitor.ShowForecast = false;
+        _monitor.ReviewEews();
+        Assert.False(_monitor.ActiveEew!.IsDetailed);
+    }
+
+    [Fact]
+    public void SavingSettingsDoesNotRepeatAlerts()
+    {
+        Wolfx(1, 0, warning: true, areas: Area("千葉県北西部", 50));
+        _alerts.Clear();
+        _monitor.ReviewEews();
+        Assert.Empty(_alerts);
+
+        // 取り消されたあとに設定を変えても、閉じた取り消しのお知らせを開き直さない
+        Wolfx(2, 1, warning: true, cancelled: true);
+        _alerts.Clear();
+        _monitor.ShowForecast = false;
+        _monitor.ReviewEews();
+        Assert.Empty(_alerts);
+    }
+
+    [Fact]
+    public void RegisteringAWarnedPlaceDuringAWarningAlerts()
+    {
+        var chiba = _monitor.Home;
+        _monitor.Home = null;
+        Wolfx(1, 0, warning: true, areas: Area("千葉県北西部", 50));
+        Assert.Empty(_alerts);
+
+        _monitor.Home = chiba;
+        // 本物の速報を知らせると、訓練は終わる
+        _monitor.HandleDrill(Report(FeedSource.Wolfx, 1, 0, warning: true, eventId: "drill", areas: Area("千葉県北西部", 50)));
+        _alerts.Clear();
+        _monitor.EewAlert += (status, _) => { if (!status.IsDrill) _monitor.ClearDrill(); };
+        _monitor.ReviewEews();
+        Assert.Contains(_alerts, a => a is { IsFirst: true, Status: { IsDrill: false, Local.Name: "千葉県北西部" } });
+    }
+
+    [Fact]
     public void CancellationOfAForecastThatWasNotShownIsNotShown()
     {
         _monitor.ShowForecast = false;

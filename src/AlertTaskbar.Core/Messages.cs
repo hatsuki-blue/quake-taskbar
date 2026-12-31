@@ -7,7 +7,7 @@ public sealed record Hypocenter(string Name, double? Latitude, double? Longitude
 {
     public static readonly Hypocenter None = new("", null, null, null, null);
 
-    /// <summary>地震としてありえない深さ (km)。壊れた値で到達時刻を計算すると、速報がいつまでも画面に残ってしまう。</summary>
+    /// <summary>地震としてありえない深さ (km)。これを超える値は壊れているとみなして使わない。</summary>
     internal const int DepthLimit = 1000;
     /// <summary>地震としてありえない規模。</summary>
     internal const int MagnitudeLimit = 12;

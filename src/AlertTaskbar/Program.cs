@@ -5,6 +5,7 @@ namespace AlertTaskbar;
 internal static class Program
 {
     public const string AppName = "地震速報タスクバー";
+    public static string Version { get; } = typeof(Program).Assembly.GetName().Version!.ToString(3);
 
     /// <summary>引数 --ws, --api, --wolfx-ws, --wolfx-api, --jma, --axis で接続先を変更できる (開発・動作確認用)。</summary>
     [STAThread]

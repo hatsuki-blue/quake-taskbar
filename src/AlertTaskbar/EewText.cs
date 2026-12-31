@@ -31,15 +31,16 @@ internal static class EewText
     /// <summary>
     /// 帯の「到達」の欄。現在地の区域に予想が出ていなければ null。
     /// 気象庁が発表する時刻は、区域の中で最も早い地点のものなので、現在地に届く時刻と受け取られない言い方にする。
+    /// 「強い揺れに警戒」は警報の言葉なので、予報しか出ていない区域には使わない。
     /// </summary>
     public static (string Caption, string Value)? Side(EewStatus eew, ArrivalForecast arrival) => arrival.Kind switch
     {
         ArrivalKind.None => null,
         _ when !eew.IsDetailed => ("強い揺れに", "警戒"),
         ArrivalKind.Expected => ("最も早い所で", $"あと{arrival.Seconds}秒"),
-        ArrivalKind.Arrived => ("最も早い所に", "到達"),
+        ArrivalKind.Arrived => ("到達予想時刻を", "経過"),
         ArrivalKind.Soon => ("揺れの到達", "まもなく"),
-        _ => eew.IsLocalStrong ? ("強い揺れに", "警戒") : ("到達予想時刻", "不明"),
+        _ => eew.Local is { IsWarned: true } ? ("強い揺れに", "警戒") : ("到達予想時刻", "不明"),
     };
 
     /// <summary>登録地点の区域に予想が出ているときの、とるべき行動。</summary>
@@ -48,9 +49,15 @@ internal static class EewText
         : eew.Report.IsWarning ? "現在地は警報の対象外ですが、念のため注意してください"
         : "強い揺れの予想ではありませんが、念のため注意してください";
 
+    /// <summary>警報が出ているのに、対象の区域が分からないか。このときに、現在地は対象外だと伝えてはいけない。</summary>
+    public static bool IsTargetUnknown(EewReport report, AreaCatalog catalog) =>
+        report.IsWarning && !report.Areas.Any(a => a.IsWarned && catalog.IsKnownArea(a.Name));
+
     /// <summary>登録地点の区域に予想が出ていないことの説明。まだ発表されていないだけの場合と区別する。</summary>
-    public static string NoLocalForecast(EewReport report) =>
-        report.IsWarning ? "登録した現在地は警報の対象に入っていません"
+    public static string NoLocalForecast(EewReport report, QuakeMonitor monitor) =>
+        monitor.Home is null ? "現在地が登録されていないため、対象かどうか分かりません"
+        : IsTargetUnknown(report, monitor.Catalog) ? "現在地が警報の対象かどうかは、まだ分かっていません"
+        : report.IsWarning ? "登録した現在地は警報の対象に入っていません"
         : report.Areas.Count == 0 && report.MaxScale >= 40 ? "各地の予想震度は、まだ発表されていません"
         : "登録した現在地に震度4以上の予想は出ていません";
 
@@ -61,6 +68,6 @@ internal static class EewText
         ArrivalKind.Expected => $"最も早い所で 約{arrival.Seconds}秒後に到達",
         ArrivalKind.Arrived => "到達予想時刻を過ぎました",
         ArrivalKind.Soon => "まもなく揺れが到達します",
-        _ => eew.IsLocalStrong ? "強い揺れに警戒してください" : "到達予想時刻は不明です",
+        _ => eew.Local is { IsWarned: true } ? "強い揺れに警戒してください" : "到達予想時刻は不明です",
     };
 }

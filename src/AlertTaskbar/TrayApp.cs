@@ -154,11 +154,15 @@ internal sealed class TrayApp : ApplicationContext
     private void ApplySettings()
     {
         var home = _monitor.Catalog.Find(_settings.Pref, _settings.Municipality);
-        _monitor.Home = home is not null && _settings.Point is { } point ? home with { Lat = point.Lat, Lon = point.Lon } : home;
+        if (home is not null && _settings.Point is { } point) home = home with { Lat = point.Lat, Lon = point.Lon };
+        // 訓練の内容は、始めたときの現在地に合わせてある
+        if (home != _monitor.Home) StopDrill();
+        _monitor.Home = home;
         _monitor.NotifyScale = _settings.NotifyScale;
         _monitor.NotifyAllEew = _settings.NotifyAllEew;
         _monitor.NotifyForecast = _settings.NotifyForecast;
         _monitor.ShowForecast = _settings.ShowEewDetails;
+        _monitor.ReviewEews();
         _notices.NotifyAll = _settings.NotifyAllEew;
         _notices.Home = _monitor.Home;
         _strip.Configure(_settings.Placement, _settings.StripSize, _settings.StripMapZoom, _settings.StripHost);
@@ -250,7 +254,7 @@ internal sealed class TrayApp : ApplicationContext
         if (_offlineSince.ContainsKey(FeedSource.Axis))
             return new("接続しています…", "長く続くときは、インターネットの接続を確かめてください。\n" + expiry, AxisStatus.Waiting);
         // つながっていても、速報が出るまでは何も届かない。止まっているように見えないよう、待っている状態だと伝える
-        var received = _axisReceivedAt is { } last ? $"最後に届いた速報: {last:M/d HH:mm}" : "緊急地震速報が出ると、AXIS からも届きます。今は待っている状態です。";
+        var received = _axisReceivedAt is { } last ? $"最後に届いた速報（予報を含む）: {last:M/d HH:mm}" : "緊急地震速報が出ると、AXIS からも届きます。今は待っている状態です。";
         var channel = _axisReceivedAt is not null || AxisToken.MentionsEew(token) ? "" : "速報が届かないときは、AXIS のページでチャンネルの「eew」を選んであるか確かめてください。\n";
         return new("✓ AXIS につながっています", $"{received}\n{channel}{expiry}", AxisStatus.Good);
     }
@@ -501,8 +505,9 @@ internal sealed class TrayApp : ApplicationContext
 
         if (eew.Local is { } local)
         {
-            // 幅が狭い表示には到達時間の欄がないので、2行目に入れる
-            line2 = !_strip.HasMap && side is { } s ? $"{s.Caption}{s.Value} {local.Name}"
+            line2 = report.IsUnreliable ? $"精度の低い予報です {local.Name}"
+                // 幅が狭い表示には到達時間の欄がないので、2行目に入れる
+                : !_strip.HasMap && side is { } s ? $"{s.Caption}{s.Value} {local.Name}"
                 : $"{local.Name} {(report.Hypocenter.Name.Length > 0 ? "震源 " : "")}{line2}";
             return new StripContent(local.PeakScale,
                 eew.IsDetailed ? $"{drill}{(report.IsWarning ? "緊急地震速報" : "緊急地震速報（予報）")} 震度{local.ScaleText}" : EewText.Title(eew),
@@ -510,12 +515,16 @@ internal sealed class TrayApp : ApplicationContext
                 Badge: eew.IsDetailed ? null : EewText.WarningBadge with { Back = Color.White, Fore = Palette.Eew });
         }
 
+        var isUnknown = EewText.IsTargetUnknown(report, _monitor.Catalog);
         // 現在地の区域に予想が出ていなければ、距離を出す
-        side ??= report.Hypocenter.Location is { } source && _monitor.Home is { } home
-            ? ("震源まで", $"{Geo.DistanceKm(source, home.Location):#,0}km")
+        side ??= _monitor.Home is not { } home ? ("現在地が", "未登録")
+            : report.Hypocenter.Location is { } source ? ("震源まで", $"{Geo.DistanceKm(source, home.Location):#,0}km")
+            : isUnknown ? ("対象の地域は", "確認中")
             : report.IsWarning ? ("現在地は", "対象外") : ("震源は", "推定中");
+        // 未登録のことは、右の欄があればそこに出ている
+        var target = _monitor.Home is null ? (_strip.HasMap ? "" : " 現在地は未登録") : isUnknown ? " 対象地域は確認中" : _strip.HasMap ? " 現在地は対象外" : " 対象外";
         return report.IsWarning
-            ? new StripContent(eew.MaxScale, EewText.Title(eew), $"{line2} {(_strip.HasMap ? "現在地は" : "")}対象外", IsWarning: true, Side: side, Map: map,
+            ? new StripContent(eew.MaxScale, EewText.Title(eew), line2 + target, IsWarning: true, Side: side, Map: map,
                 Badge: eew.IsDetailed ? null : EewText.WarningBadge)
             : new StripContent(eew.MaxScale, $"{EewText.Title(eew)}{report.SerialText}", $"{line2} 最大{Intensity.Label(eew.MaxScale)}", Side: side, Map: map);
     }

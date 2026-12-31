@@ -70,6 +70,9 @@ internal static class NoticeText
         return local.ToString(local.Date == DateTimeOffset.UtcNow.ToOffset(local.Offset).Date ? "HH:mm" : "M/d HH:mm");
     }
 
+    /// <summary>海に面していないが、津波が川をさかのぼるおそれがあるので知らせる市区町村か。避難が必要なのは、海岸や川の近くにいる人だけ。</summary>
+    private static bool IsInland(Municipality? home) => home is not null && CoastCatalog.Default.SeasideOf(home).Count == 0;
+
     // ---- 帯 ----
 
     /// <summary>近くの海岸に注意報以上が出ているときの表示。</summary>
@@ -82,7 +85,7 @@ internal static class NoticeText
             : !hasMap && arrival is { } a ? $"{a.Caption}{(a.Value.Contains(':') ? " " : ": ")}{a.Value} {local.Name}"
             : local.Name + height;
         return new StripContent(Intensity.Unknown,
-            $"{Drill(tsunami.IsDrill)}{Name(local.Grade)} {(local.Grade >= TsunamiGrade.Warning ? "すぐ高台へ避難" : "海から離れて")}", line2,
+            $"{Drill(tsunami.IsDrill)}{Name(local.Grade)} {(local.Grade < TsunamiGrade.Warning ? "海から離れて" : IsInland(home) ? "海や川から離れて" : "すぐ高台へ避難")}", line2,
             HeaderColor(local.Grade), Side: arrival, Map: Map(tsunami, home), Badge: Badge(local.Grade));
     }
 
@@ -136,7 +139,8 @@ internal static class NoticeText
                 null => "到達予想時刻は不明",
             },
             local is null ? "登録した現在地の近くの海岸には発表されていません"
-                : area.Grade >= TsunamiGrade.Warning ? "ただちに高台や避難ビルなど、安全な場所へ避難" : "海の中や海岸にいる人は、ただちに海岸から離れて",
+                : area.Grade < TsunamiGrade.Warning ? "海の中や海岸にいる人は、ただちに海岸から離れて"
+                : IsInland(home) ? "海岸や川の近くにいる人は、ただちに高台などへ避難" : "ただちに高台や避難ビルなど、安全な場所へ避難",
             others > 0 ? $"ほかに{others}区域に発表中（{string.Join("、", report.InEffect.Where(a => a != area).Take(2).Select(a => a.Name))}{(others > 2 ? " など" : "")}）" : "",
             Map(tsunami, home), "", tsunami.IsDrill, AlertTime) { IsUrgent = local is not null };
     }

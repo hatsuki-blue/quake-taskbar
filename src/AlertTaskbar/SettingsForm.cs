@@ -26,7 +26,7 @@ internal sealed class SettingsForm : Form
     private GeoPoint? _point;
     /// <summary>プログラムから欄を書き換えている間は、利用者の操作として扱わない。</summary>
     private bool _syncing;
-    private readonly Button _locate = new() { Text = "現在地を自動で取得", AutoSize = true, Padding = new Padding(8, 3, 8, 3) };
+    private readonly Button _locate = CreateButton("現在地を自動で取得", 8);
     /// <summary>説明文の行数が変わっても下のボタンが動かないよう、2行分の高さを確保する。</summary>
     private readonly Label _area = new() { AutoSize = true, MinimumSize = new Size(380, 40), MaximumSize = new Size(380, 0), Margin = new Padding(3, 6, 3, 6) };
     private readonly ComboBox _scale = CreateCombo(150);
@@ -43,6 +43,8 @@ internal sealed class SettingsForm : Form
     private readonly ComboBox _position = CreateCombo(210);
     private readonly ComboBox _host = CreateCombo(210);
     private readonly CheckBox _startup = new() { Text = "Windows の起動時に自動で開始する", AutoSize = true };
+
+    private readonly TableLayoutPanel _layout;
 
     /// <summary>追加の配信元 (AXIS) の設定を開くボタンが押されたとき。</summary>
     public event Action? AxisRequested;
@@ -75,27 +77,26 @@ internal sealed class SettingsForm : Form
             new Choice<StripPosition>("左端", StripPosition.Left),
             new Choice<StripPosition>("表示しない（通知アイコンのみ）", StripPosition.Hidden)]);
 
-        var ok = new Button { Text = "保存", AutoSize = true, Padding = new Padding(14, 3, 14, 3) };
-        var cancel = new Button { Text = "キャンセル", AutoSize = true, Padding = new Padding(6, 3, 6, 3) };
+        var ok = CreateButton("保存", 14);
+        var cancel = CreateButton("キャンセル", 6);
         ok.Click += (_, _) => Accept();
         cancel.Click += (_, _) => Close();
         (AcceptButton, CancelButton) = (ok, cancel);
 
         // 縦に長くなって画面からはみ出さないよう、2列に並べる
-        var layout = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 3, Dock = DockStyle.Fill };
+        var layout = _layout = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 3, Dock = DockStyle.Fill };
         layout.Controls.Add(CreateGroup("現在地",
             _locate,
             CreateRow(CreateLabel("市区町村"), _pref, _city),
             CreateRow(CreateLabel("座標で指定（緯度, 経度）"), _coordinate),
-            CreateNote("座標は、Google マップで場所を右クリックし、一番上の数字を押すとコピーできます。"),
             _area), 0, 0);
         layout.Controls.Add(CreateGroup("表示",
             CreateRow(CreateLabel("表示の大きさ"), _size),
             CreateRow(CreateLabel("タスクバー上の位置"), _position),
             CreateRow(CreateLabel("タスクバーへの付け方"), _host),
-            CreateNote("表示は左右にドラッグして動かせます。地図の上でマウスホイールを回すと、拡大・縮小できます。"),
+            CreateNote("左右にドラッグで移動、地図の上のホイールで拡大・縮小"),
             _startup), 0, 1);
-        var axis = new Button { Text = "緊急地震速報の配信元を追加（AXIS）…", AutoSize = true, Padding = new Padding(6, 3, 6, 3) };
+        var axis = CreateButton("緊急地震速報の配信元を追加（AXIS）…", 6);
         axis.Click += (_, _) => AxisRequested?.Invoke();
         var notifications = CreateGroup("通知",
             CreateRow(CreateLabel("現在地が"), _scale, CreateLabel("のとき通知する")),
@@ -108,16 +109,14 @@ internal sealed class SettingsForm : Form
             _forecast,
             _felt,
             _sound,
-            CreateNote("現在地への緊急地震速報（警報）と、近くの海岸への津波警報・注意報は、震度の設定に関係なく通知します。\n" +
-                       "通知しない地震や警報も、タスクバーには表示します。ポップアップを切っても、通知音は鳴ります。\n" +
-                       "音を止めるには「通知音を鳴らす」を外してください。音量ミキサーで消しても、次に鳴らすときに元に戻します。"),
+            CreateNote("現在地への警報は、震度の設定に関係なく通知します。\nポップアップを切っても、通知音は鳴ります。"),
             axis);
         layout.Controls.Add(notifications, 1, 0);
         layout.SetRowSpan(notifications, 2);
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([cancel, ok]);
-        layout.Controls.Add(buttons, 0, 2);
-        layout.SetColumnSpan(buttons, 2);
+        layout.Controls.Add(CreateNote($"バージョン {Program.Version}（気象庁の公式アプリではありません）\n{EewText.Credit}"), 0, 2);
+        layout.Controls.Add(buttons, 1, 2);
         Controls.Add(layout);
 
         _pref.SelectedIndexChanged += (_, _) => FillCities();
@@ -146,6 +145,28 @@ internal sealed class SettingsForm : Form
         ShowArea();
         ResumeLayout(true);
     }
+
+    /// <summary>小さい画面や大きい表示倍率で下のボタンが隠れるときは、画面の高さに縮めてスクロールできるようにする。</summary>
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        var area = Screen.FromControl(this).WorkingArea;
+        if (Height <= area.Height) return;
+        var width = Width + SystemInformation.VerticalScrollBarWidth;
+        AutoSize = false;
+        // 画面に合わせて伸び縮みする置き方のままでは、スクロールできない
+        _layout.Dock = DockStyle.None;
+        _layout.Location = new Point(Padding.Left, Padding.Top);
+        AutoScroll = true;
+        Bounds = new Rectangle(Math.Max(area.Left, area.Left + (area.Width - width) / 2), area.Top, width, area.Height);
+    }
+
+    /// <param name="padding">文字の左右の余白。</param>
+    internal static Button CreateButton(string text, int padding) => new()
+    {
+        // 大きくなるだけの設定では、画面の表示倍率が高いほど余白が膨らんでしまう
+        Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(padding, 3, padding, 3),
+    };
 
     private static ComboBox CreateCombo(int width) => new()
     {
@@ -264,8 +285,8 @@ internal sealed class SettingsForm : Form
         _area.ForeColor = SystemColors.ControlText;
         var text = _city.SelectedItem is Municipality m
             ? $"{m.FullName}（気象庁の区域: {m.Area}）"
-            : "「自動で取得」を押すか、市区町村か座標を指定してください。";
-        _area.Text = note is null ? text : $"{text}\n{note}";
+            : "「自動で取得」か、市区町村か、座標で指定してください。";
+        _area.Text = $"{text}\n{note ?? "座標は、Google マップで右クリックするとコピーできます。"}";
     }
 
     private void ShowError(string message)

@@ -12,8 +12,9 @@ AlertTaskbar.exe には .NET 10 の実行環境 (.NET Runtime、Windows Forms) �
 
 - 大部分は、下の MIT License で提供されています。
 - 実行環境の一部 (coreclr など) は、Microsoft の .NET Library License で提供されています。
-  この部分を使う人、配る人は、その条件に従ってください。
   https://dotnet.microsoft.com/dotnet_library_license.htm
+  この部分を使う人、配る人は、その条件に従ってください。このアプリから取り出して単体で配ることや、
+  著作権表示を取り除くことはできません。Microsoft は、このアプリについて保証や責任を負いません。
 - ファイルごとの内訳:
   https://github.com/dotnet/core/blob/main/license-information-windows.md
 
@@ -45,9 +46,16 @@ SOFTWARE.
 2. Windows の機能を呼び出す部品 (WinRT.Runtime.dll、Microsoft.Windows.SDK.NET.dll)
 ==============================================================================
 
-C#/WinRT (https://github.com/microsoft/CsWinRT) は、下の MIT License で提供されています。
-Microsoft.Windows.SDK.NET.dll の条件は、提供元の案内をご覧ください。
-https://aka.ms/WinSDKLicenseURL
+- WinRT.Runtime.dll
+  C#/WinRT (https://github.com/microsoft/CsWinRT) の部品で、下の MIT License で提供されています。
+
+- Microsoft.Windows.SDK.NET.dll
+  Copyright (c) Microsoft Corporation. All rights reserved.
+  Windows SDK の再配布可能コード (Microsoft.Windows.SDK.NET.Ref パッケージ) を、改変せずに含めています。
+  MIT License の対象ではなく、Windows SDK のライセンス条項に従います。
+  https://aka.ms/WinSDKLicenseURL
+  この部分を使う人、配る人は、その条項に従ってください。このアプリから取り出して単体で配ること、
+  改変すること、著作権表示を取り除くことはできません。Microsoft は、このアプリについて保証や責任を負いません。
 
 MIT License
 

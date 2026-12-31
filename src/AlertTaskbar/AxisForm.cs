@@ -42,10 +42,10 @@ internal sealed class AxisForm : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(14);
 
-        var open = CreateButton("AXIS のページを開く");
-        var save = CreateButton("保存");
-        var remove = CreateButton("登録を削除");
-        var close = CreateButton("閉じる");
+        var open = SettingsForm.CreateButton("AXIS のページを開く", 8);
+        var save = SettingsForm.CreateButton("保存", 8);
+        var remove = SettingsForm.CreateButton("登録を削除", 8);
+        var close = SettingsForm.CreateButton("閉じる", 8);
         remove.Enabled = isRegistered;
         open.Click += (_, _) => OpenSite();
         save.Click += (_, _) => Save(remove);
@@ -80,8 +80,6 @@ internal sealed class AxisForm : Form
         ShowStatus();
         ResumeLayout(true);
     }
-
-    private static Button CreateButton(string text) => new() { Text = text, AutoSize = true, Padding = new Padding(8, 3, 8, 3) };
 
     private static Label CreateNote(string text) => new() { Text = text, AutoSize = true, MaximumSize = new Size(380, 0), Margin = new Padding(3, 3, 3, 8) };
 
